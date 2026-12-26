@@ -1,263 +1,227 @@
-# CrowdFunding Smart Contract
+<a id="top"></a>
 
-A decentralized crowdfunding platform built with **Solidity** where anyone can create fundraising campaigns, contribute ETH, receive refunds for failed campaigns, and allow creators to withdraw funds from successful campaigns.
+<div align="center">
 
-Built with a strong focus on **security**, **gas efficiency**, and **clean smart contract architecture**.
+# CrowdFi
 
----
+**All-or-nothing crowdfunding on Ethereum. No middleman holds the money.**
+
+[![CI](https://github.com/abhiblock-96/CrowdFi/actions/workflows/test.yml/badge.svg)](https://github.com/abhiblock-96/CrowdFi/actions/workflows/test.yml)
+![Solidity](https://img.shields.io/badge/Solidity-363636?logo=solidity&logoColor=white)
+![Foundry](https://img.shields.io/badge/Built%20with-Foundry-orange)
+![React](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=black)
+![Network](https://img.shields.io/badge/Network-Sepolia-6f42c1)
+![License](https://img.shields.io/badge/License-MIT-green)
+
+[View contract](https://sepolia.etherscan.io/address/0x00C4F1e5169D84Bf0ac772cAE48aaa1e469c50EE) · [Quick start](#getting-started) · [Report a bug](https://github.com/abhiblock-96/CrowdFi/issues) · [Request a feature](https://github.com/abhiblock-96/CrowdFi/issues)
+
+</div>
+
+<!-- Add a screenshot or GIF of the app here, for example:
+![CrowdFi app](docs-assets/screenshot.png)
+-->
+
+<details>
+<summary><b>Table of contents</b></summary>
+
+- [About](#about)
+- [Features](#features)
+- [How it works](#how-it-works)
+- [Architecture](#architecture)
+- [Contract reference](#contract-reference)
+- [Security](#security)
+- [Getting started](#getting-started)
+- [Deployment](#deployment)
+- [Testing](#testing)
+- [Project structure](#project-structure)
+- [Known limitations](#known-limitations)
+- [Roadmap](#roadmap)
+- [Contributing](#contributing)
+- [License](#license)
+
+</details>
+
+## About
+
+Traditional crowdfunding asks backers to trust a platform with their money. CrowdFi puts that rule in a smart contract: the creator is paid only if the target is reached by the deadline, and otherwise every contributor can take their ETH back.
+
+| Layer | Technology |
+|---|---|
+| Smart contract | Solidity, OpenZeppelin |
+| Tooling and tests | Foundry, GitHub Actions |
+| Frontend | React 19, Vite, Tailwind CSS 4 |
+| Blockchain client | ethers v6 |
 
 ## Features
 
-- Create crowdfunding campaigns
-- Fund campaigns with ETH
-- Automatic campaign status calculation
-- Creator can cancel campaigns before receiving contributions
-- Contributors can claim refunds from failed campaigns
-- Campaign creators can withdraw funds after successful funding
-- Protection against reentrancy attacks
-- Custom errors for gas-efficient reverts
-- Event logging for frontend integration
+**Smart contract**
+- Campaigns lasting 1 to 365 days with a custom ETH target
+- Status computed from on-chain state, so no upkeep transactions are needed
+- Withdrawals for successful campaigns and individual refunds for failed ones
+- Cancellation by the creator, only before the first contribution
+- Custom errors and events for efficient reverts and frontend integration
 
----
+**Web app**
+- Wallet connection with automatic Sepolia network switching
+- Search, status filters and sorting
+- "My Activity" view for campaigns you created or backed
+- Per-campaign recent activity and readable error messages
+- Read-only browsing without a connected wallet
 
-## Campaign Lifecycle
+## How It Works
 
-```text
-                +---------+
-                | ACTIVE  |
-                +---------+
-                 /   |   \
-                /    |    \
-         Cancel      |     Deadline
-             |       |         |
-             |       |         |
-      +------------+ |   Target Reached?
-      | CANCELLED  | |      /      \
-      +------------+ |    Yes       No
-                     |     |         |
-                     |     |         |
-                     | +------------+|
-                     | | SUCCESSFUL ||
-                     | +------------+|
-                     |       |       |
-                     | Withdraw      |
-                     |       |       |
-                     | +------------+|
-                     | | WITHDRAWN ||
-                     | +------------+|
-                     |               |
-                     |               |
-                     |        +------------+
-                     +------->|  FAILED    |
-                              +------------+
-                                     |
-                                     |
-                                Contributors
-                                  Refund
+```mermaid
+stateDiagram-v2
+    [*] --> ACTIVE: createCampaign
+    ACTIVE --> CANCELLED: cancelCampaign (nothing raised)
+    ACTIVE --> SUCCESSFUL: deadline passed, target met
+    ACTIVE --> FAILED: deadline passed, target not met
+    SUCCESSFUL --> WITHDRAWN: withdraw
+    FAILED --> FAILED: refund
 ```
 
----
+A campaign stays `ACTIVE` until its deadline, even after reaching the target, and can be funded beyond it. Creators cannot fund their own campaigns.
 
-## Contract Architecture
+## Architecture
 
-### Campaign
-
-Each campaign stores
-
-- Title
-- Creator
-- Target Amount
-- Raised Amount
-- Deadline
-- Withdraw Status
-- Cancelled Status
-
-### Contribution Tracking
-
-Each contributor's total contribution is tracked independently.
-
-```text
-Campaign ID
-      ↓
-Contributor Address
-      ↓
-Contribution Amount
+```mermaid
+flowchart LR
+    U[User] --> A[React app]
+    A -->|signed transactions| W[Browser wallet]
+    W --> C[CrowdFunding contract]
+    A -->|reads and events| R[Sepolia RPC]
+    R --> C
 ```
 
----
+## Contract Reference
 
-## Campaign Status
+| Function | Who can call | Description |
+|---|---|---|
+| `createCampaign(title, targetWei, durationDays)` | Anyone | Creates a campaign and returns its ID |
+| `fund(campaignId)` | Anyone except the creator | Contributes ETH to an active campaign |
+| `cancelCampaign(campaignId)` | Creator | Cancels an active campaign with no funds |
+| `withdraw(campaignId)` | Creator | Withdraws the funds of a successful campaign |
+| `refund(campaignId)` | Contributor | Returns the caller's contribution to a failed campaign |
 
-Status is **derived dynamically** instead of being stored.
+**Views:** `getCampaign`, `getCampaignDetails`, `getCampaignIdList`, `totalCampaigns`, `getRaisedAmount`, `getContribution(contributor, campaignId)`
 
-| Status | Description |
-|---------|-------------|
-| ACTIVE | Campaign is accepting funds |
-| FAILED | Deadline passed without reaching target |
-| SUCCESSFUL | Funding target reached after deadline |
-| WITHDRAWN | Creator has withdrawn funds |
-| CANCELLED | Creator cancelled campaign before receiving contributions |
-
----
-
-## Functions
-
-### Create Campaign
-
-Creates a new crowdfunding campaign.
-
-Checks
-
-- Title cannot be empty
-- Deadline must be between 1 and 365 days
-- Target amount must be greater than zero
-
-Returns
-
-- Campaign ID
-
----
-
-### Fund Campaign
-
-Allows users to contribute ETH.
-
-Requirements
-
-- Campaign must be ACTIVE
-- Contribution must be greater than zero
-
----
-
-### Cancel Campaign
-
-Allows creator to cancel the campaign.
-
-Requirements
-
-- Campaign must be ACTIVE
-- Campaign must have zero contributions
-- Caller must be campaign creator
-
----
-
-### Withdraw
-
-Allows campaign creator to withdraw funds.
-
-Requirements
-
-- Campaign must be SUCCESSFUL
-- Caller must be creator
-- Can only happen once
-
----
-
-### Refund
-
-Allows contributors to reclaim their funds.
-
-Requirements
-
-- Campaign must be FAILED
-- Caller must have contributed
-- Refund can only be claimed once
-
----
+**Events:** `CampaignCreated`, `CampaignFunded`, `CampaignCancelled`, `Refunded`, `WithdrawSuccessfull`
 
 ## Security
 
-This contract follows several Solidity best practices.
+- `ReentrancyGuard` on `withdraw` and `refund`
+- Checks-Effects-Interactions ordering
+- Pull-based refunds, so the contract never loops over contributors
+- Plain ETH transfers and unknown calls are rejected
 
-### Reentrancy Protection
+> This project has not been professionally audited. Do not use it with real funds without an independent review.
 
-- OpenZeppelin ReentrancyGuard
-- CEI (Checks → Effects → Interactions)
+## Getting Started
 
-### Custom Errors
+### Prerequisites
+- [Foundry](https://book.getfoundry.sh/getting-started/installation)
+- Node.js 18 or later and npm
+- A browser wallet such as MetaMask or Rabby, with Sepolia ETH
 
-Gas-efficient custom errors are used instead of revert strings.
+### Contracts
 
-### Pull Payment Model
+```bash
+git clone --recurse-submodules https://github.com/abhiblock-96/CrowdFi.git
+cd CrowdFi
+forge build
+forge test
+```
 
-Refunds are claimed individually.
+### Frontend
 
-The contract never loops through contributors.
+```bash
+cd frontend
+npm install
+npm run dev
+```
 
-### Direct ETH Transfers Disabled
+To override the defaults, create `frontend/.env`:
 
-Both `receive()` and `fallback()` revert to ensure all ETH enters only through the `fund()` function.
+```env
+VITE_CONTRACT_ADDRESS=0xYourContractAddress
+VITE_RPC_URL=https://your-sepolia-rpc
+VITE_CHAIN_ID=11155111
+```
 
----
+The app is built for Sepolia. Using another network also requires updating the network name and explorer URL in `frontend/src/lib/contract.js`.
 
-## Events
+## Deployment
 
-| Event | Description |
-|--------|-------------|
-| CampaignCreated | New campaign created |
-| CampaignFunded | User funded a campaign |
-| Refunded | Contributor refunded |
-| Withdrawn | Creator withdrew campaign funds |
+1. Create a `.env` file in the project root:
 
----
+   ```env
+   SEPOLIA_RPC_URL=
+   ETHERSCAN_API_KEY=
+   ```
+
+2. Import your deployer key into Foundry's encrypted keystore. The Makefile expects the account name `testaccount`.
+
+   ```bash
+   cast wallet import testaccount --interactive
+   ```
+
+3. Deploy and verify:
+
+   ```bash
+   make deploy
+   ```
+
+## Testing
+
+Unit and fuzz tests are included, with 1,000 runs per fuzz test. Once `.env` exists, you can run each suite separately:
+
+```bash
+make unit
+make fuzz
+```
+
+GitHub Actions checks formatting, builds the contracts and runs the tests on every push and pull request.
 
 ## Project Structure
 
-```
-src/
- └── CrowdFunding.sol
-
-test/
- ├── Unit Tests
- ├── Fuzz Tests
- └── Invariant Tests
-
-script/
- └── Deployment Scripts
+```text
+CrowdFi/
+├── src/          CrowdFunding.sol
+├── script/       Deployment script
+├── test/         Unit and fuzz tests, helpers, mocks
+├── frontend/     React web app
+├── artifacts/    Compiled contract artifacts
+├── Makefile
+└── foundry.toml
 ```
 
----
+## Known Limitations
 
-## Future Improvements
+- The app loads campaigns one by one, which will slow down as their number grows.
+- Activity history covers only about the last 4,500 blocks.
 
-- ERC20 token crowdfunding
-- Milestone-based fund release
-- DAO approval before withdrawal
-- Platform fee
-- Campaign categories
-- Campaign images using IPFS
-- Pagination for campaign listing
-- The Graph integration
-- NFT reward badges for contributors
-- Upgradeable contract support
+## Roadmap
 
----
+- [ ] ERC-20 contributions
+- [ ] Milestone-based fund release
+- [ ] Campaign categories and IPFS images
+- [ ] Pagination and The Graph indexing
 
-## Tech Stack
+## Contributing
 
-- Solidity ^0.8.4
-- Foundry
-- OpenZeppelin Contracts
+Contributions are welcome.
 
----
+1. Fork the repository and create a branch for your change.
+2. Add or update tests.
+3. Run `forge fmt` and `forge test`.
+4. Open a pull request describing what changed and why.
 
-## Learning Objectives
+## Author
 
-This project demonstrates
-
-- Solidity development
-- Smart contract architecture
-- State machines
-- ETH transfers
-- Custom errors
-- Events
-- Reentrancy protection
-- CEI pattern
-- Dynamic status computation
-- Secure refund mechanism
-
----
+Abhishek Maurya ([@abhiblock-96](https://github.com/abhiblock-96))
 
 ## License
 
 MIT
+
+<p align="right"><a href="#top">Back to top</a></p>
